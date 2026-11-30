@@ -177,7 +177,7 @@ function supabaseError(error, cors = {}) {
       search: 60,
     }[error.code];
     return json(
-      { error: message },
+      status === 401 && error.upstreamCode ? { error: message, reason: error.upstreamCode } : { error: message },
       status,
       retrySeconds ? { ...cors, 'Retry-After': String(retrySeconds) } : cors,
     );

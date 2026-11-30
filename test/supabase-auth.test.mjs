@@ -445,3 +445,44 @@ test('検査用の fixture に「スタッフかつ飼い主」が居る', async
     'そのアカウントが飼い主になっていない',
   );
 });
+
+/* **ログイン直後に1回だけ断られても、Google へ戻さない。**（マスター報告 2026-11-30「最初、2回グーグルログインになる」）
+   本番の記録: Google から戻った2秒後、Supabase は同じ通行証を `/auth/v1/user` では通したのに、
+   データベースの窓口（`/rest/v1/owner_users`）は 401 で断った。画面はそれを「ログイン切れ」と見て
+   ログアウトさせ、入口へ返していた——2回目の Google ログインはそこから来る。
+   通行証を取り直して1回だけやり直す。取り直せない（本当にログアウトしている）ときは今までどおり。 */
+test('fetchSession: 401 のときは通行証を取り直して1回だけやり直す', async () => {
+  const { fetchSession } = await import('../backend/js/supabase-auth.js');
+  let token = 'first-token';
+  let refreshed = 0;
+  const supabase = {
+    auth: {
+      getSession: async () => ({ data: { session: { access_token: token } }, error: null }),
+      refreshSession: async () => { refreshed += 1; token = 'second-token'; return { data: {}, error: null }; },
+    },
+  };
+  const seen = [];
+  const fetchImpl = async (path, options) => {
+    const auth = new Headers(options.headers).get('Authorization');
+    seen.push(auth);
+    return new Response('{}', { status: auth === 'Bearer first-token' ? 401 : 200 });
+  };
+  const response = await fetchSession(supabase, fetchImpl);
+  assert.equal(response.status, 200);
+  assert.equal(refreshed, 1);
+  assert.deepEqual(seen, ['Bearer first-token', 'Bearer second-token']);
+});
+
+test('fetchSession: 取り直せないとき（本当にログアウト）は 401 のまま返し、やり直さない', async () => {
+  const { fetchSession } = await import('../backend/js/supabase-auth.js');
+  const supabase = {
+    auth: {
+      getSession: async () => ({ data: { session: { access_token: 'gone' } }, error: null }),
+      refreshSession: async () => ({ data: {}, error: new Error('refresh_token_not_found') }),
+    },
+  };
+  let calls = 0;
+  const response = await fetchSession(supabase, async () => { calls += 1; return new Response('{}', { status: 401 }); });
+  assert.equal(response.status, 401);
+  assert.equal(calls, 1);
+});

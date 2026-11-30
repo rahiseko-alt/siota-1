@@ -84,6 +84,10 @@ export class SupabaseDataStore {
          （`setMemberActive`）。本文の `message` `details` は捨てたまま——画面にも応答にも出さない。 */
       const body = await response.json().catch(() => null);
       if (body && typeof body.code === 'string' && /^[0-9A-Z]{5}$/.test(body.code)) error.sqlState = body.code;
+      /* **401 の理由の番号（`PGRST301` 等）も拾う。**（マスター報告 2026-11-30「最初、2回グーグルログインになる」）
+         Supabase は Google ログイン直後の通行証を一度だけ 401 で断ったが、無料プランの記録には理由が残らなかった。
+         番号だけを画面へ運び、次に起きたときの手掛かりにする（本文は捨てたまま）。 */
+      if (body && typeof body.code === 'string' && /^PGRST\d{3}$/.test(body.code)) error.upstreamCode = body.code;
       throw error;
     }
     if (response.status === 204) return null;
