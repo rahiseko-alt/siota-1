@@ -752,3 +752,20 @@ test('体重の履歴は、確定したカルテだけを、古い順に、体�
   assert.ok(weightCall.includes('pet_id=eq.30000000-0000-0000-0000-000000000001'),
     `この犬に絞っていない: ${weightCall}`);
 });
+
+/* **データベースの窓口が通行証を断った理由の番号を、画面へ運ぶ。**（マスター報告 2026-11-30「最初、2回グーグルログインになる」）
+   本番では Google ログイン直後に `/rest/v1/owner_users` が一度だけ 401 を返したが、無料プランの記録に理由が残らなかった。
+   番号（`PGRST…`）だけを返し、本文の中身は返さない。 */
+test('Supabase session route passes the PostgREST 401 reason code, and nothing else', async () => {
+  const response = await worker.fetch(
+    new Request('https://test.local/api/session', { headers: { Authorization: 'Bearer e30.eyJleHAiOjQxMDI0NDQ4MDB9.user-jwt' } }),
+    supabaseEnv(async (url) => {
+      if (url.endsWith('/auth/v1/user')) return Response.json({ id: '20000000-0000-0000-0000-0000000000a1' });
+      return Response.json({ code: 'PGRST303', message: 'sensitive detail must not leak' }, { status: 401 });
+    }),
+  );
+  assert.equal(response.status, 401);
+  const text = await response.text();
+  assert.deepEqual(JSON.parse(text), { error: 'data request failed', reason: 'PGRST303' });
+  assert.ok(!text.includes('sensitive'));
+});

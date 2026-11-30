@@ -1,4 +1,4 @@
-import { authorizedFetch, createAuthClient } from './supabase-auth.js';
+import { authorizedFetch, createAuthClient, fetchSession } from './supabase-auth.js';
 import {
   hydrateAssetReferences,
   removeUnregisteredAssets,
@@ -302,7 +302,14 @@ async function bootStaffPortal(PonchiApp) {
     location.replace('/');
     return;
   }
-  const session = await readJson(client, '/api/session');
+  /* 1回だけ断られても入口へ戻さない（`fetchSession`・マスター報告 2026-11-30「最初、2回グーグルログインになる」）。 */
+  const sessionResponse = await fetchSession(client);
+  if (!sessionResponse.ok) {
+    const failed = new Error(sessionResponse.status === 401 ? 'authentication required' : 'not available');
+    failed.status = sessionResponse.status;
+    throw failed;
+  }
+  const session = await sessionResponse.json();
   if ((session.memberships || []).length === 0) {
     /* スタッフ権限が無い人は飼い主の画面へ。
 

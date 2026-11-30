@@ -107,6 +107,21 @@ export async function authorizedFetch(supabase, path, options = {}, fetchImpl = 
   return fetchImpl(path, { ...options, headers });
 }
 
+/* **ログイン直後に1回だけ断られても、Google へ戻さない。**（マスター報告 2026-11-30「最初、2回グーグルログインになる」）
+   本番の記録（Supabase の通信記録・2026-11-30 17:19）: Google から戻った2秒後、Supabase は同じ通行証を
+   `/auth/v1/user` では通したのに、データベースの窓口（`/rest/v1/owner_users`）は 401 で断った。
+   呼び出し側はそれを「ログイン切れ」と見てログアウトさせ、入口へ返す——2回目の Google ログインはここから来る
+   （2026-09-10 の同じ報告では、理由を出すところまでしかしていなかった）。
+   通行証を取り直して1回だけやり直す。取り直せない（本当にログアウトしている）なら、最初の 401 をそのまま返す。 */
+export async function fetchSession(supabase, fetchImpl = fetch) {
+  const first = await authorizedFetch(supabase, '/api/session', {}, fetchImpl);
+  if (first.status !== 401) return first;
+  /* 取り直しが通信切れで投げても、最初の 401 として扱う（「表示できません」に化けさせない）。 */
+  const refreshed = await supabase.auth.refreshSession().catch((error) => ({ error }));
+  if (refreshed.error) return first;
+  return authorizedFetch(supabase, '/api/session', {}, fetchImpl);
+}
+
 function show(element, visible) {
   if (element) element.hidden = !visible;
 }
@@ -298,11 +313,14 @@ export async function bootProtectedPortal() {
        **`/api/session` が1回でも失敗すると、必ずもう一度ログインさせられる。**
        いま分かっていないのは「なぜ失敗するか」なので、**推測で塞がずに、番号を残す**。
        番号は入口の画面に出す（`entry_notice`）。次に起きたとき、それが原因を指す。 */
-    const sessionResponse = await authorizedFetch(supabase, '/api/session');
+    const sessionResponse = await fetchSession(supabase);
     if (!sessionResponse.ok) {
       /* **文言は変えない。** 下の `catch` は文字列の完全一致で見分けている。 */
       const failed = new Error('authentication required');
       failed.status = sessionResponse.status;
+      /* 断った理由の番号（`PGRST…`）が在れば、入口の一言に一緒に出す。 */
+      const body = await sessionResponse.json().catch(() => null);
+      if (body && typeof body.reason === 'string' && /^PGRST\d{3}$/.test(body.reason)) failed.status += ` ${body.reason}`;
       throw failed;
     }
     const session = await sessionResponse.json();
