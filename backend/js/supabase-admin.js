@@ -713,16 +713,16 @@ function pickPetForEdit() {
     testid: 'pick-pet',
     search: '犬の名前・飼い主様の名前・犬種で探す',
     onBack: () => navigate('/admin/repeat', screenRepeat),
-    onPick: (item) => pushStep(() => formEditPet(item.pet)),
+    onPick: (item) => pushStep(() => formEditPet(item.pet, pets)),
   }));
 }
 
-function formEditPet(pet) {
+function formEditPet(pet, pets = []) {
   clear();
   contentEl.append(backButton(() => navigate('/admin/repeat/pet', pickPetForEdit)));
   contentEl.append(heading('犬の情報を直す'));
   contentEl.append(el('p', null, pet.ownerName ? `${pet.name}（飼い主: ${pet.ownerName}）` : pet.name));
-  const breed = breedField(pet.breed);
+  const breed = breedField(pet.breed, pets);
   contentEl.append(breed.field);
   contentEl.append(note('空欄にして保存すると、犬種を消します。'));
   const button = submitButton('保存する', 'save-pet');
@@ -824,16 +824,30 @@ export const BREED_CANDIDATES = [
   'ゴールデン・レトリーバー', 'ラブラドール・レトリーバー', 'ミックス',
 ];
 
+/* 登録済みの犬に入っている犬種のうち、決まった候補に無いものを後ろに足す（`N-58`）。
+   手で打って登録した犬種が、次から選ぶだけで入るようにするため。重ねない・空は足さない。 */
+export function breedCandidates(pets = []) {
+  const seen = new Set(BREED_CANDIDATES);
+  const extra = [];
+  for (const pet of pets) {
+    const breed = (pet && typeof pet.breed === 'string') ? pet.breed.trim() : '';
+    if (!breed || seen.has(breed)) continue;
+    seen.add(breed);
+    extra.push(breed);
+  }
+  return BREED_CANDIDATES.concat(extra);
+}
+
 /** 犬種の上限。DB の check 制約（`202611190016`）・`api-schemas.js` と同じ。 */
 const BREED_MAX = 60;
 
-function breedField(value = '') {
+function breedField(value = '', pets = []) {
   const { field, input } = textField('犬種（打つと候補が出ます。候補に無いときはそのまま入力）', 'pet-breed');
   input.maxLength = BREED_MAX;
   input.value = value;
   const list = document.createElement('datalist');
   list.id = 'admin-breed-candidates';
-  for (const breed of BREED_CANDIDATES) {
+  for (const breed of breedCandidates(pets)) {
     const option = document.createElement('option');
     option.value = breed;
     list.append(option);
@@ -906,7 +920,7 @@ function formNewPet() {
 
     const { field, input } = textField('わんちゃんのお名前', 'pet-name');
     contentEl.append(field);
-    const breed = breedField();
+    const breed = breedField('', pets);
     contentEl.append(breed.field);
     const button = submitButton('登録する', 'create-pet');
     const result = el('p', 'admin-result');
